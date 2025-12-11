@@ -107,7 +107,8 @@ def sample_spline_arc(spline: UnivariateSpline, num_samples: int) -> np.ndarray:
     # (see https://tutorial.math.lamar.edu/classes/calcii/ParaArcLength.aspx)
 
     # TODO Find workaround, very ugly! (But needed for Pool)
-    global _solve_b, _ds, _L_diff
+    # Note: Pool multiprocessing disabled due to macOS pickling issues
+    # Using sequential processing instead
 
     def _L_diff(t, ds, b):
         return quad(ds, 0, t)[0] - b
@@ -127,7 +128,7 @@ def sample_spline_arc(spline: UnivariateSpline, num_samples: int) -> np.ndarray:
     return np.asarray(b_vals)
 
 
-def func_intersection(func1: Callable[[float], float], func2: Callable[[float], float]) -> Tuple[float, float]:
+def func_intersection(func1: Callable[[float], float], func2: Callable[[float], float], x0: float = 0) -> Tuple[float, float]:
     """Return the intersection of two functions in R². Does find at most one intersection.
 
     Parameters
@@ -136,6 +137,8 @@ def func_intersection(func1: Callable[[float], float], func2: Callable[[float], 
         First function.
     func2 : Callable[[float], float]
         Second function.
+    x0 : float, optional
+        Initial guess for the intersection x-coordinate, by default 0.
 
     Returns
     -------
@@ -146,7 +149,7 @@ def func_intersection(func1: Callable[[float], float], func2: Callable[[float], 
     """
 
     diff = lambda x: func1(x) - func2(x)
-    x = fsolve(diff, 0)[0]
+    x = fsolve(diff, x0)[0]
     y = func1(x)
 
     return x, y

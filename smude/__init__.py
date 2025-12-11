@@ -188,11 +188,11 @@ def main():
     parser = argparse.ArgumentParser(description='Dewarp and binarize sheet music images.')
     parser.add_argument('infile', help='Specify the input image')
     parser.add_argument('-o', '--outfile', help='Specify the output image (default: result.png)', default='result.png')
-    parser.add_argument('--no-binarization', help='Deactivate binarization', action='store_false')
+    parser.add_argument('--no-binarization', help='Deactivate binarization', action='store_true')
     parser.add_argument('--use-gpu', help='use GPU', action='store_true')
     args = parser.parse_args()
 
-    smude = Smude(use_gpu=args.use_gpu, binarize_output=args.no_binarization)
+    smude = Smude(use_gpu=args.use_gpu, binarize_output=not args.no_binarization)
 
     image = imread(args.infile)
     result = smude.process(image)
