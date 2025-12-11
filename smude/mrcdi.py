@@ -26,7 +26,7 @@ from skimage.transform import hough_line, hough_line_peaks
 from .utils import *
 
 
-def get_outer_barlines(barline_img: np.ndarray) -> Tuple[Callable[[float], float], Callable[[float], float]]:
+def get_outer_barlines(barline_img: np.ndarray, approx_left: Optional[float] = None, approx_right: Optional[float] = None) -> Tuple[Callable[[float], float], Callable[[float], float]]:
     """
     Return the outer barlines as lines each defined by slope and one point.
 
@@ -34,6 +34,10 @@ def get_outer_barlines(barline_img: np.ndarray) -> Tuple[Callable[[float], float
     ----------
     barline_img : np.ndarray
         Grayscale barline image.
+    approx_left : float, optional
+        Approximate x-coordinate of the left barline.
+    approx_right : float, optional
+        Approximate x-coordinate of the right barline.
 
     Returns
     -------
@@ -53,17 +57,41 @@ def get_outer_barlines(barline_img: np.ndarray) -> Tuple[Callable[[float], float
     origin = np.array((0, barline_img.shape[1]))
 
     # Leftmost vertical line
-    l_idx = np.argmin(peaks[2])
-    _, angle, dist = peaks[:, l_idx]
-    y1, y2 = (dist - origin * np.cos(angle)) / np.sin(angle)
-    left = line(x1=origin[0], x2=origin[1], y1=y1, y2=y2)
+    if approx_left is not None:
+        l_idx = np.argmin(np.abs(peaks[2] - approx_left))
+        dist_diff = np.abs(peaks[2][l_idx] - approx_left)
+        if dist_diff > 50:
+             logging.info(f"Left barline not found near {approx_left} (closest {peaks[2][l_idx]}). Using vertical line at {approx_left}.")
+             # Create vertical line at approx_left
+             # Use slight offset for x2 to avoid division by zero in line()
+             left = line(x1=approx_left, x2=approx_left + 0.001, y1=0, y2=barline_img.shape[0])
+        else:
+             _, angle, dist = peaks[:, l_idx]
+             y1, y2 = (dist - origin * np.cos(angle)) / np.sin(angle)
+             left = line(x1=origin[0], x2=origin[1], y1=y1, y2=y2)
+    else:
+        l_idx = np.argmin(peaks[2])
+        _, angle, dist = peaks[:, l_idx]
+        y1, y2 = (dist - origin * np.cos(angle)) / np.sin(angle)
+        left = line(x1=origin[0], x2=origin[1], y1=y1, y2=y2)
 
 
     # Rightmost vertical line
-    r_idx = np.argmax(peaks[2])
-    _, angle, dist = peaks[:, r_idx]
-    y1, y2 = (dist - origin * np.cos(angle)) / np.sin(angle)
-    right = line(x1=origin[0], x2=origin[1], y1=y1, y2=y2)
+    if approx_right is not None:
+        r_idx = np.argmin(np.abs(peaks[2] - approx_right))
+        dist_diff = np.abs(peaks[2][r_idx] - approx_right)
+        if dist_diff > 50:
+             logging.info(f"Right barline not found near {approx_right} (closest {peaks[2][r_idx]}). Using vertical line at {approx_right}.")
+             right = line(x1=approx_right, x2=approx_right + 0.001, y1=0, y2=barline_img.shape[0])
+        else:
+             _, angle, dist = peaks[:, r_idx]
+             y1, y2 = (dist - origin * np.cos(angle)) / np.sin(angle)
+             right = line(x1=origin[0], x2=origin[1], y1=y1, y2=y2)
+    else:
+        r_idx = np.argmax(peaks[2])
+        _, angle, dist = peaks[:, r_idx]
+        y1, y2 = (dist - origin * np.cos(angle)) / np.sin(angle)
+        right = line(x1=origin[0], x2=origin[1], y1=y1, y2=y2)
 
 
     return left, right
@@ -168,19 +196,19 @@ def get_top_bottom_stafflines(stafflines: List[UnivariateSpline], left: Callable
     success = False
     top = None
 
-    for spline in stafflines:
+    for i, spline in enumerate(stafflines):
         knots = spline.get_knots()
 
-        left_x, left_y = func_intersection(spline, left)
-        distance = euclidean((left_x, left_y), (knots[0], spline(knots[0])))
+        left_x, left_y = func_intersection(spline, left, x0=knots[0])
+        distance_left = euclidean((left_x, left_y), (knots[0], spline(knots[0])))
 
-        if distance > max_dist:
+        right_x, right_y = func_intersection(spline, right, x0=knots[-1])
+        distance_right = euclidean((right_x, right_y), (knots[-1], spline(knots[-1])))
+
+        if distance_left > max_dist:
             continue
 
-        right_x, right_y = func_intersection(spline, right)
-        distance = euclidean((right_x, right_y), (knots[-1], spline(knots[-1])))
-
-        if distance > max_dist:
+        if distance_right > max_dist:
             continue
 
         if top is None:
@@ -660,13 +688,19 @@ def mrcdi(input_img: np.ndarray, barlines_img: np.ndarray, upper_img: np.ndarray
     num_latitudes = int(h / min_dim * 20)
 
 
-    logging.info('Estimating vanishing point')
-    left, right = get_outer_barlines(barlines_img)
-    v_x, v_y = line_intersection(left, right)
-
-
     logging.info('Getting top and bottom stafflines')
     stafflines = get_stafflines(upper_img, lower_img, w//num_longitudes)
+
+    approx_left = None
+    approx_right = None
+    if len(stafflines) > 0:
+        approx_left = np.median([s.get_knots()[0] for s in stafflines])
+        approx_right = np.median([s.get_knots()[-1] for s in stafflines])
+
+    logging.info('Estimating vanishing point')
+    left, right = get_outer_barlines(barlines_img, approx_left, approx_right)
+    v_x, v_y = line_intersection(left, right)
+
     # import matplotlib.pyplot as plt
     # plt.imshow(input_img, cmap='Greys')
     # for s in stafflines:
@@ -679,7 +713,7 @@ def mrcdi(input_img: np.ndarray, barlines_img: np.ndarray, upper_img: np.ndarray
     #     plt.plot(x, y)
     # plt.show()
 
-    top, bottom = get_top_bottom_stafflines(stafflines, left, right)
+    top, bottom = get_top_bottom_stafflines(stafflines, left, right, max_dist=50)
 
 
     # logging.info('Estimating focal length')
@@ -717,7 +751,7 @@ def mrcdi(input_img: np.ndarray, barlines_img: np.ndarray, upper_img: np.ndarray
     # mu_bottom = fsolve(lambda mu: min([get_latitude_parametric(mu)(t)[1] for t in np.linspace(0, 1, 20)]) - h, 0)[0]
 
     # Another approach, needs testing
-    t_max_dist = minimize(lambda t: euclidean(top_parametric(t), bottom_parametric(t)), 0.5, bounds=[(0, 1)]).x[0]
+    t_max_dist = minimize(lambda t: euclidean(top_parametric(t[0]), bottom_parametric(t[0])), 0.5, bounds=[(0, 1)]).x[0]
     mu_top = fsolve(lambda mu: get_latitude_parametric(mu)(t_max_dist)[1], 1)[0]
     mu_bottom = fsolve(lambda mu: get_latitude_parametric(mu)(t_max_dist)[1] - h, 0)[0]
 
